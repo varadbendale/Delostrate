@@ -1,6 +1,7 @@
 package delos
 
 import (
+	"encoding/binary"
 	"errors"
 	"sync"
 )
@@ -25,3 +26,19 @@ type notebook struct {
 	data [][]byte
 	sealed bool
 }
+
+
+var ErrBadBlob = errors.New("bad blob")
+var ErrBadType = errors.New("column must be int64 or string")
+
+const (
+	CmdInsert = 1
+	CmdUpdate = 2
+	CmdDelete = 3
+	CmdCreate = 4
+)
+
+const (
+	TypeInt = 1
+	TypeString = 2
+)
