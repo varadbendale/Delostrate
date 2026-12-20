@@ -1,4 +1,3 @@
-
 package delos
 
 func (note *notebook) Do(op int, pos int64, data []byte) (int64, []byte, error) {
