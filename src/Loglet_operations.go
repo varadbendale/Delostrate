@@ -200,3 +200,38 @@ func (db *DB) Write(op byte, table string, data []string) error {
 	}
 	return db.state.Update_state(pos , blob)
 }
+
+
+
+
+
+func (db *DB) Read(table string, key string) ([]any, error) {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	tail, _, _ := db.note.log_operations(CheckTail , 0 , nil)
+	err := db.state.CatchUp(db.note , tail)
+	if err != nil {
+		return nil , err
+	}
+
+	columns , _ , err := db.state.Lookup(table , nil)
+	if err != nil {
+		return nil , err 
+	}
+
+	var priamry_key any
+	for i , column := range columns {
+		if column.IsPrimary {
+			priamry_key , err = ToCol(columns[i].Type, key)
+			if err != nil {
+				return nil , err 
+			}
+		}
+	}
+
+	_ , row , err := db.state.Lookup(table , priamry_key)
+	if err != nil {
+		return nil , err 
+	}
+	return row, nil
+}
