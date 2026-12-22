@@ -5,3 +5,5 @@ okay onto the main system here we need to update the state machine so we get the
 next one we have is the catchup so like here it is like we direct red stuff from the loglet which we have and like a number like till the number only change the terms the data and stop after that number so we do like the pos if the pos goes above the number it needs to be stopped like only till that number we need to update the whole thing after that just stop and then like we read the next terms nd then like we update the state 
 
 then we have the lookup function like the table an the primary key is passed on we just look for like the data of the priamry key in the table so we first pick the trable if ti is null give the error and then the priamrhy if null error then we move forward we get the row which is there hashed to the priamry key and return it 
+
+in here the state machine the catch up was made on just one normal notebook which is like now updated as per the the virtual log right now just changing the notebook to virutal_log 
