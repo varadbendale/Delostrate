@@ -30,6 +30,9 @@ func (note *notebook) log_operations(op int, pos int64, data []byte) (int64, []b
 			if pos >= tail {
 				return -1, nil, ErrNotWritten
 			}
+			if note.data[pos-note.pos] == nil { 
+				return -1, nil, ErrNotWritten
+			}
 			return pos , note.data[pos-note.pos] , nil
 
 		case PrefixTrim:
@@ -48,6 +51,22 @@ func (note *notebook) log_operations(op int, pos int64, data []byte) (int64, []b
 			return tail , nil , nil
 
 		}
+
+		case Write: 
+			if note.sealed {
+				return -1 , nil , ErrSealed
+			} 
+			if len(data) > MaxLineSize {
+				return -1 , nil , ErrTooBig
+			}
+			if pos < note.pos {
+				return -1 , nil , ErrTrimmed
+			}
+			for note.pos + int64(len(note.data)) <= pos { 
+				note.data = append(note.data , nil)
+			}
+			note.data[pos-note.pos] = data
+			return pos, nil, nil
 
 	return -1, nil, ErrBadOp
 }
