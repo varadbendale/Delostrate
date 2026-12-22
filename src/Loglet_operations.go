@@ -3,17 +3,26 @@ package delos
 func (note *notebook) log_operations(op int, pos int64, data []byte) (int64, []byte, error) {
 	note.mu.Lock()
 	defer note.mu.Unlock()
+	if note.broken && op != Seal {
+        return -1 , nil , ErrTimeout
+    }
 	tail := note.pos + int64(len(note.data))
 
 	switch op {
+
 		case Append:
 			if note.sealed {
 				return -1, nil, ErrSealed
 			}
+			if len(data) > MaxLineSize {
+				return -1 , nil , ErrTooBig
+			}
 			note.data = append(note.data, data)
 			return tail, nil, nil
+
 		case CheckTail:
 			return tail, nil, nil
+
 		case ReadNext:
 			if pos < note.stopped {
 				return -1, nil, ErrTrimmed
@@ -21,15 +30,23 @@ func (note *notebook) log_operations(op int, pos int64, data []byte) (int64, []b
 			if pos >= tail {
 				return -1, nil, ErrNotWritten
 			}
-			return pos, note.data[pos-note.pos], nil
+			return pos , note.data[pos-note.pos] , nil
+
 		case PrefixTrim:
+			if pos > tail {
+				pos = tail
+			}
 			if pos > note.stopped {
+				note.data = append([][]byte{} , note.data[pos-note.pos:]...) 
+				note.pos = pos
 				note.stopped = pos
 			}
 			return note.stopped ,  nil , nil
+
 		case Seal:
 			note.sealed = true
 			return tail , nil , nil
+
 		}
 
 	return -1, nil, ErrBadOp
@@ -39,6 +56,9 @@ func (note *notebook) log_operations(op int, pos int64, data []byte) (int64, []b
 
 
 func Encode(op byte, table string, cols []any) ([]byte, error) {
+	if len(table) > 65535 || len(cols) > 65535 {
+        return nil, ErrTooBig
+    }
 	data := []byte{op}
 	data = binary.BigEndian.AppendUint16(data, uint16(len(table)))
 	data = append(data, table...)
@@ -124,7 +144,7 @@ func ToCol(colType string , text string) (any , error) {
 	if colType == "INT" || colType == "BIGINT" || colType == "SMALLINT" || colType == "TINYINT" {
 		number, err := strconv.ParseInt(text , 10 , 64)
 		if err != nil {
-			return nil , err  
+			return nil , ErrBadRow  
 		}
 		return number , nil
 	}
@@ -135,7 +155,7 @@ func ToCol(colType string , text string) (any , error) {
 func (db *DB) Write(op byte, table string, data []string) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
-
+	var exists  = false 
 	if op < CmdInsert || op > CmdCreate {
 		return ErrBadCmd
 	}
@@ -154,9 +174,7 @@ func (db *DB) Write(op byte, table string, data []string) error {
 		for _ , dat := range data {
 			cols = append(cols , dat)
 		}
-	}
-
-	else { 
+	} else { 
 		if err != nil {
 			return err 
 		}
@@ -174,7 +192,7 @@ func (db *DB) Write(op byte, table string, data []string) error {
 				primary_key = column
 			}
 		}
-		_ , _ , err = db.sm.Lookup(table , primary_key)
+		_ , _ , err = db.state.Lookup(table , primary_key)
 		if err == nil {
 			exists = 1 
 		}
@@ -194,7 +212,7 @@ func (db *DB) Write(op byte, table string, data []string) error {
 		return err
 	}
 
-	err := db.state.CatchUp(db.note , pos)
+	err = db.state.CatchUp(db.note , pos)
 	if err != nil {
 		return err
 	}
@@ -235,3 +253,5 @@ func (db *DB) Read(table string, key string) ([]any, error) {
 	}
 	return row, nil
 }
+
+
