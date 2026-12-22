@@ -34,6 +34,8 @@ var ErrNoMajority = errors.New("majority not reachable")
 var ErrTooBig = errors.New("data too big")        
 
 const MaxLineSize = 1 << 20 
+const AppendTimeout = 2 * time.Second
+
 
 const (
 	Append = 1
@@ -41,6 +43,7 @@ const (
 	ReadNext = 3
 	PrefixTrim = 4
 	Seal = 5
+	Write = 6
 )
 
 type notebook struct {
@@ -50,6 +53,7 @@ type notebook struct {
 	data [][]byte
 	sealed bool
 	broken  bool 
+	
 }
 
 
@@ -117,4 +121,16 @@ type VirtualLog struct {
     mu sync.Mutex
     meta *MetaStore
     loglets map[string]*notebook  
+}
+
+
+type NativeLoglet struct {
+    mu sync.Mutex
+    servers []*notebook
+    next int64  
+    tail int64 
+    done map[int64]bool 
+    stopped int64
+    sealed bool  
+    dead bool  
 }
