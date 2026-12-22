@@ -3,6 +3,7 @@ package delos
 import (
 	"encoding/binary"
 	"errors"
+	"strconv"
 	"sync"
 	"strings"
 )
@@ -23,6 +24,16 @@ var ErrNotFound = errors.New("row not found")
 var ErrOutOfOrder = errors.New("line applied out of order")
 var ErrBadCmd = errors.New("unknown command")
 
+var ErrVersionMismatch = errors.New("config version changed")
+var ErrNoSegment = errors.New("no segment for this position")
+var ErrBadChain = errors.New("new chain is not valid")
+
+var ErrNoLoglet = errors.New("loglet does not exist")
+var ErrTimeout = errors.New("loglet did not answer")    
+var ErrNoMajority = errors.New("majority not reachable")
+var ErrTooBig = errors.New("data too big")        
+
+const MaxLineSize = 1 << 20 
 
 const (
 	Append = 1
@@ -38,6 +49,7 @@ type notebook struct {
 	stopped int64
 	data [][]byte
 	sealed bool
+	broken  bool 
 }
 
 
@@ -71,4 +83,37 @@ type StateMachine struct {
 	mu sync.Mutex
 	catalog map[string]*Table  
 	next int64 
+}
+
+
+type DB struct {
+	mu sync.Mutex 
+	note *notebook
+	state *StateMachine
+}
+
+
+
+type Segment struct {
+	LogletID string
+	Start int64
+	End int64
+}
+
+
+type Config struct {
+	Version int64
+	Segments []Segment  
+}
+
+type MetaStore struct {
+	mu sync.Mutex
+	cfg Config
+}
+
+
+type VirtualLog struct {
+    mu sync.Mutex
+    meta *MetaStore
+    loglets map[string]*notebook  
 }
