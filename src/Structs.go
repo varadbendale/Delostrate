@@ -89,6 +89,7 @@ type StateMachine struct {
 type DB struct {
 	mu sync.Mutex 
 	note *notebook
+	virt * VirtualLog
 	state *StateMachine
 }
 

@@ -159,8 +159,11 @@ func (db *DB) Write(op byte, table string, data []string) error {
 	if op < CmdInsert || op > CmdCreate {
 		return ErrBadCmd
 	}
-	tail , _ , _ := db.note.log_operations(CheckTail, 0, nil)
-	err := db.state.CatchUp(db.note , tail)
+	tail, err := db.virt.Run(CheckTail, nil) 
+	if err != nil {
+		return err
+	}
+	err := db.state.CatchUp(db.virt , tail)
 	if err != nil {
 		return err
 	}
@@ -207,12 +210,12 @@ func (db *DB) Write(op byte, table string, data []string) error {
 	if err != nil {
 		return err
 	}
-	pos , _ , err := db.note.log_operations(Append, 0, blob)
+	pos , err := db.virt.Run(Append , blob)
 	if err != nil {
 		return err
 	}
 
-	err = db.state.CatchUp(db.note , pos)
+	err = db.state.CatchUp(db.virt , pos)
 	if err != nil {
 		return err
 	}
@@ -226,8 +229,12 @@ func (db *DB) Write(op byte, table string, data []string) error {
 func (db *DB) Read(table string, key string) ([]any, error) {
 	db.mu.Lock()
 	defer db.mu.Unlock()
-	tail, _, _ := db.note.log_operations(CheckTail , 0 , nil)
-	err := db.state.CatchUp(db.note , tail)
+    tail, err := db.virt.Run(CheckTail, nil)
+    if err != nil {
+        return nil, err
+    }
+
+	err := db.state.CatchUp(db.virt , tail)
 	if err != nil {
 		return nil , err
 	}

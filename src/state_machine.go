@@ -98,7 +98,7 @@ func (state *StateMachine) Update_state(pos int64, blob []byte) error {
 }
 
 
-func (state *StateMachine) CatchUp(loglet *notebook, upTo int64) error {
+func (state *StateMachine) CatchUp(virt *VirtualLog , upTo int64) error {
 	for {
 		state.mu.Lock()
 		pos := state.next
@@ -107,7 +107,7 @@ func (state *StateMachine) CatchUp(loglet *notebook, upTo int64) error {
 		if pos >= upTo {
 			return nil
 		}
-		_ , blob , err := loglet.log_operations(ReadNext, pos, nil)
+		blob , err := virt.Read(pos)
 		if err != nil {
 			return err 
 		}
