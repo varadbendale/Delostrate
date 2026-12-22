@@ -58,3 +58,17 @@ func (virt *VirtualLog) operate(op int, data []byte) (int64, error) {
 
 	}
 }
+
+func (virt *VirtualLog) Read(pos int64) ([]byte, error) {
+    cfg , _ := virt.meta.Access(0, nil)
+    seg , err := cfg.Find(pos) 
+    if err != nil {
+        return nil , err
+    }
+    loglet , err := virt.getLoglet(seg.LogletID , false)
+    if err != nil {
+        return nil , err
+    }
+    _ , data , err := loglet.log_operations(ReadNext , pos-seg.Start , nil )
+    return data , err
+}
