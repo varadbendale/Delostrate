@@ -7,12 +7,12 @@ func (state *StateMachine) Update_state(pos int64, blob []byte) error {
 	if pos != state.next {
 		return ErrOutOfOrder
 	}
-	state.next++
 
 	op, table, cols, err := Decode(blob)
 	if err != nil {
 		return err
 	}
+	state.next++
 
 	switch op {
 		case CmdCreate :
@@ -26,12 +26,12 @@ func (state *StateMachine) Update_state(pos int64, blob []byte) error {
 				if !is_it_string {
 					return ErrBadRow
 				}
-				current_data := strings.Fields(text)
-				if len(current_data) < 2 {
+				words := strings.Fields(text)
+				if len(words) < 2 {
 					return ErrBadRow
 				}
-				col := Column{Name: current_data[0], Type: strings.ToUpper(strings.Split(current_data[1], "(")[0])}
-				rest := strings.ToUpper(strings.Join(current_data[2:], " "))
+				col := Column{Name: words[0], Type: strings.ToUpper(strings.Split(words[1], "(")[0])}
+				rest := strings.ToUpper(strings.Join(words[2:], " "))
 				if strings.Contains(rest, "PRIMARY") {
 					col.IsPrimary = true
 					current_data.primary_key = i
@@ -107,28 +107,32 @@ func (state *StateMachine) CatchUp(loglet *notebook, upTo int64) error {
 		if pos >= upTo {
 			return nil
 		}
-		_ , blob , err := notebook.log_operations(OpReadNext, pos, nil)
+		_ , blob , err := loglet.log_operations(ReadNext, pos, nil)
 		if err != nil {
 			return err 
 		}
-		state.Update_state(pos , blob) 
+		state.Update_state(pos , blob)
+		if errors.Is(err, ErrBadBlob) || errors.Is(err, ErrOutOfOrder) {
+            return err
+        } 
 	}
 }
 
-func (state *StateMachine) Lookup(table string , primary_key any) ([]Column , []any , error) {
-	state.mu.Lock()
-	defer state.mu.Unlock()
+func (state *StateMachine) Lookup(table string, primary_key any) ([]Column, []any, error) {
+    state.mu.Lock()
+    defer state.mu.Unlock()
 
-	tab := state.catalog[table]
-	if tab == nil {
-		return nil , nil , ErrNoTable
-	}
-	if primary_key == nil {
-		return tab.Columns , nil, nil
-	}
-	data , ok := tab.Rows[primary_key]
-	if !ok {
-		return tab.Columns , nil , ErrNotFound
-	}
-	return tab.Columns , data , nil
+    tab := state.catalog[table]
+    if tab == nil {
+        return nil , nil , ErrNoTable
+    }
+    columns := append([]Column{} , tab.Columns...)  
+    if primary_key == nil {
+        return columns , nil , nil
+    }
+    data, ok := tab.Rows[primary_key]
+    if !ok {
+        return columns , nil, ErrNotFound
+    }
+    return columns, append([]any{} , data...) , nil 
 }
