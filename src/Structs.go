@@ -159,3 +159,26 @@ type SessionEngine struct {
 }
 
 
+const (
+	MaxBatchEntries = 100
+	BatchWait = 2 * time.Millisecond
+)
+
+type batchReq struct {
+	blob []byte
+	reply chan batchResp
+}
+
+type batchResp struct {
+	pos int64
+	err error
+}
+
+type BatchingEngine struct {
+	next_eng Engine
+	reqs chan *batchReq
+	mu sync.Mutex
+	entries [][]byte  
+	starts []int64  
+	lowerNext int64  
+}
