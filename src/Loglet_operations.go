@@ -281,3 +281,7 @@ func (db *DB) Read(table string, key string) ([]any, error) {
 }
 
 
+
+func NewDB(virt *VirtualLog) *DB {
+    return &DB{virt : virt , state: &StateMachine{}}
+}
