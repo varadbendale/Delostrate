@@ -68,6 +68,18 @@ func (note *notebook) log_operations(op int, pos int64, data []byte) (int64, []b
 			note.data[pos-note.pos] = data
 			return pos, nil, nil
 
+		case Fill:  
+			if pos < note.pos {
+				return -1 , nil , ErrTrimmed
+			}
+			for note.pos + int64(len(note.data)) <= pos {  
+				note.data = append(note.data , nil)
+			}
+			if note.data[pos-note.pos] == nil {  
+				note.data[pos-note.pos] = data
+			}
+			return pos , nil , nil
+
 	return -1, nil, ErrBadOp
 }
 

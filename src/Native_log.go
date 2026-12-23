@@ -1,9 +1,8 @@
-
 func (nat *NativeLoglet) log_operations(op int , pos int64 , data []byte) (int64 , []byte , error) {
     nat.mu.Lock()
     dead := nat.dead
     nat.mu.Unlock()
-    if dead && op != Seal {
+    if dead && (op == Append || op == CheckTail) {
         return -1 , nil , ErrTimeout
     }
 
@@ -146,6 +145,27 @@ func (nat *NativeLoglet) sealAll() (int64, []byte, error) {
     }
     if count < need {
         return -1 , nil , ErrNoMajority  
+    }
+
+    for pos := nat.tail; pos < final; pos++ {
+        line := []byte{}  
+        for _ , server := range nat.servers {
+            _ , data , err := server.log_operations(ReadNext , pos , nil)
+            if err == nil {
+                line = data  
+                break
+            }
+        }
+        stored := 0
+        for _ , server := range nat.servers {
+            _ , _ , err := server.log_operations(Fill , pos , line)
+            if err == nil {
+                stored++
+            }
+        }
+        if stored < need {
+            return -1 , nil , ErrNoMajority  
+        }
     }
 
     nat.sealed = true
