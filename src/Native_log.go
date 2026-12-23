@@ -1,3 +1,71 @@
+
+func (nat *NativeLoglet) log_operations(op int , pos int64 , data []byte) (int64 , []byte , error) {
+    nat.mu.Lock()
+    dead := nat.dead
+    nat.mu.Unlock()
+    if dead && op != Seal {
+        return -1 , nil , ErrTimeout
+    }
+
+    switch op {
+        case Append:
+            linePos, err := nat.appendLine(data)
+            return linePos, nil, err
+
+        case CheckTail:
+            nat.mu.Lock()
+            defer nat.mu.Unlock()
+            return nat.tail , nil , nil
+
+        case ReadNext:
+            nat.mu.Lock()
+            tail, stopped := nat.tail , nat.stopped
+            nat.mu.Unlock()
+            if pos < stopped {
+                return -1  , nil , ErrTrimmed
+            }
+            if pos >= tail {
+                return -1 , nil , ErrNotWritten
+            }
+            sawError := false
+            for _ ,  server := range nat.servers { 
+                _ , line, err := server.log_operations(ReadNext , pos ,  nil)
+                if err == nil {
+                    return pos, line, nil
+                }
+                if err != ErrNotWritten {
+                    sawError = true
+                }
+            }
+            if sawError {
+                return -1 , nil , ErrTimeout
+            }
+            return -1 , nil , ErrNotWritten  
+
+        case PrefixTrim:
+            nat.mu.Lock()
+            if pos > nat.tail {
+                pos = nat.tail
+            }
+            if pos > nat.stopped {
+                nat.stopped = pos
+            }
+            stopped := nat.stopped
+            nat.mu.Unlock()
+            for _ , server := range nat.servers {
+                server.log_operations(PrefixTrim , stopped ,  nil)
+            }
+            return stopped , nil , nil
+
+        case Seal:
+            return nat.sealAll()
+    }
+    return -1 , nil , ErrBadOp
+}
+
+
+
+
 func (nat *NativeLoglet) appendLine(data []byte) (int64 , error) {
     nat.mu.Lock()
     if nat.sealed {
@@ -15,3 +83,72 @@ func (nat *NativeLoglet) appendLine(data []byte) (int64 , error) {
             results <- err
         }(note)
     }
+
+    need := len(n.servers)/2 + 1
+    acks , fails := 0 , 0
+    sawSealed := false
+    timeout := time.After(AppendTimeout)
+    for acks < need {
+        if fails > len(nat.servers) - need { 
+            if sawSealed {
+                return -1 , ErrSealed
+            }
+            return -1 , ErrNoMajority
+        }
+        select {
+            case err := <-results :
+                if err == nil {
+                    acks++
+                } else {
+                    fails++
+                    if err == ErrSealed {
+                        sawSealed = true
+                    }
+                }
+            case <-timeout:
+                return -1, ErrTimeout
+        }
+    }
+
+    nat.mu.Lock()
+    defer nat.mu.Unlock()
+    if !nat.sealed { 
+        nat.done[pos] = true
+        for nat.done[nat.tail] {
+            delete(nat.done , nat.tail)
+            nat.tail++
+        }
+    }
+    return pos, nil
+}
+
+
+func (nat *NativeLoglet) sealAll() (int64, []byte, error) {
+    nat.mu.Lock()
+    defer nat.mu.Unlock()
+
+    if nat.sealed {
+        return nat.tail, nil, nil  
+    }
+
+    need := len(nat.servers)/2 + 1
+    count := 0
+    var final int64
+    for _ , server := range nat.servers {
+        pos , _ ,  err := server.log_operations(Seal , 0 , nil)
+        if err != nil {
+            continue
+        }
+        count++
+        if pos > final {
+            final = pos 
+        }
+    }
+    if count < need {
+        return -1 , nil , ErrNoMajority  
+    }
+
+    nat.sealed = true
+    nat.tail = final
+    return final , nil , nil
+}
