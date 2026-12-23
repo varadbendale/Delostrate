@@ -120,7 +120,7 @@ type MetaStore struct {
 type VirtualLog struct {
     mu sync.Mutex
     meta *MetaStore
-    loglets map[string]*notebook  
+    loglets map[string]*NativeLoglet
 }
 
 
