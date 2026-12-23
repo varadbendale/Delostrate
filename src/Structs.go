@@ -1,6 +1,7 @@
 package delos
 
 import (
+	"crypto/rand"
 	"encoding/binary"
 	"errors"
 	"strconv"
@@ -35,6 +36,7 @@ var ErrTooBig = errors.New("data too big")
 
 const MaxLineSize = 1 << 20 
 const AppendTimeout = 2 * time.Second
+const MaxRetries = 5
 
 
 const (
@@ -44,6 +46,7 @@ const (
 	PrefixTrim = 4
 	Seal = 5
 	Write = 6
+	Fill = 7 
 )
 
 type notebook struct {
@@ -93,7 +96,7 @@ type StateMachine struct {
 type DB struct {
 	mu sync.Mutex 
 	note *notebook
-	virt * VirtualLog
+	eng  Engine
 	state *StateMachine
 }
 
@@ -134,3 +137,25 @@ type NativeLoglet struct {
     sealed bool  
     dead bool  
 }
+
+
+type Engine interface {
+    Propose(blob []byte) (int64 , error)  
+    Tail() (int64 , error) 
+    Read(pos int64) ([]byte , error)  
+}
+
+ 
+type BaseEngine struct {
+    virt *VirtualLog
+}
+
+type SessionEngine struct {
+    mu sync.Mutex
+    next_eng Engine
+    id uint64  
+    seq uint64  
+    seen  map[uint64]uint64 
+}
+
+
