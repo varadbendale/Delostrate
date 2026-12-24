@@ -191,3 +191,62 @@ func (batch *BatchEngine) Read(pos int64) ([]byte, error) {
     i := sort.Search(len(batch.starts) , func(i int) bool { return batch.starts[i] > pos }) - 1
     return batch.entries[i][pos-batch.starts[i]] , nil
 }
+
+
+func (backup *BackupEngine) trim_the_old_ones(keep int64) error {
+    backup.mu.Lock()
+    defer backup.mu.Unlock()
+
+    tail , err := backup.Tail()
+    if err != nil {
+        return err
+    }
+	upTo := tail - keep
+    os.MkdirAll(backup.dir , 0o755)
+
+	for backup.saved < upTo {
+		line, err := backup.VirtualLog.Read(backup.saved)
+        if err == ErrTrimmed {
+            continue 
+        }
+        if err != nil {
+            return err
+        }
+		if err == nil { 
+			if err := os.WriteFile(fmt.Sprintf("%s/%d" , backup.dir , backup.saved) , line , 0o644) ; err != nil {
+				return err
+			}
+		}
+		backup.saved++
+	}
+	
+	cfg , _ := backup.meta.Access(0 , nil)
+    for _ , seg := range cfg.Segments {
+        if seg.Start >= upTo {
+            break
+        }
+		end := upTo
+		if seg.End != -1 && seg.End < upTo {
+            end = seg.End  
+        }
+		loglet , err := backup.getLoglet(seg.LogletID , false)
+		if err != nil {
+            return err
+        }
+		if _ , _ , err := loglet.log_operations(PrefixTrim , end-seg.Start , nil) ; err != nil {
+            return err
+        }
+    }
+
+	return nil
+}
+
+
+func (virt *VirtualLog) Propose(blob []byte) (int64, error) { 
+    return virt.operate(Append, blob) 
+}
+
+func (virt *VirtualLog) Tail() (int64, error) {
+     return virt.operate(CheckTail, nil) 
+}
+

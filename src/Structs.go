@@ -182,3 +182,9 @@ type BatchEngine struct {
     total int64 
 }
 
+type BackupEngine struct {
+    virt *VirtualLog      
+    mu sync.Mutex
+    dir string  
+    saved int64  
+}
