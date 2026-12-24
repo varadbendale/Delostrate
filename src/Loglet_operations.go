@@ -12,13 +12,16 @@ func (note *notebook) log_operations(op int, pos int64, data []byte) (int64, []b
 
 		case Append:
 			if note.sealed {
-				return -1, nil, ErrSealed
+				return -1 , nil , ErrSealed
 			}
 			if len(data) > MaxLineSize {
 				return -1 , nil , ErrTooBig
 			}
+			if err := note.save(Append , tail , data); err != nil {  
+				return -1 , nil , err
+			}
 			note.data = append(note.data, data)
-			return tail, nil, nil
+			return tail , nil , nil
 
 		case CheckTail:
 			return tail, nil, nil
@@ -47,44 +50,57 @@ func (note *notebook) log_operations(op int, pos int64, data []byte) (int64, []b
 			return note.stopped ,  nil , nil
 
 		case Seal:
-			note.sealed = true
+			if !note.sealed { 
+				if err := note.save(Seal, 0, nil) ; err != nil {
+					return -1 , nil , err
+				}
+				note.sealed = true
+			}
 			return tail , nil , nil
 
-		}
-
-		case Write: 
+		case Write:
 			if note.sealed {
-				return -1 , nil , ErrSealed
-			} 
+				return -1, nil, ErrSealed
+			}
 			if len(data) > MaxLineSize {
-				return -1 , nil , ErrTooBig
+				return -1, nil, ErrTooBig
 			}
 			if pos < note.pos {
-				return -1 , nil , ErrTrimmed
+				return -1, nil, ErrTrimmed
 			}
-			for note.pos + int64(len(note.data)) <= pos { 
-				note.data = append(note.data , nil)
+			if err := note.save(Write, pos, data); err != nil {  
+				return -1, nil, err
+			}
+			for note.pos+int64(len(note.data)) <= pos {
+				note.data = append(note.data, nil)
 			}
 			note.data[pos-note.pos] = data
 			return pos, nil, nil
 
-		case Fill:  
+		case Fill:
 			if pos < note.pos {
-				return -1 , nil , ErrTrimmed
+				return -1, nil, ErrTrimmed
 			}
-			for note.pos + int64(len(note.data)) <= pos {  
-				note.data = append(note.data , nil)
+			if pos < tail && note.data[pos-note.pos] != nil { 
+				return pos, nil, nil  
 			}
-			if note.data[pos-note.pos] == nil {  
-				note.data[pos-note.pos] = data
+			if err := note.save(Fill, pos, data); err != nil { 
+				return -1, nil, err
 			}
-			return pos , nil , nil
+			for note.pos+int64(len(note.data)) <= pos {
+				note.data = append(note.data, nil)
+			}
+			note.data[pos-note.pos] = data
+			return pos, nil, nil
 
 		case PrefixTrim:
 			if pos > tail {
 				pos = tail
 			}
 			if pos > note.stopped {
+				if err := note.save(PrefixTrim , pos , nil) ; err != nil {  
+					return -1, nil, err
+				}
 				note.data = append([][]byte{} , note.data[pos-note.pos:]...) 
 				note.pos = pos
 				note.stopped = pos
@@ -306,6 +322,59 @@ func (db *DB) Read(table string, key string) ([]any, error) {
 
 
 
-func NewDB(eng Engine) *DB {
-    return &DB{eng : eng , state: &StateMachine{}}
+func NewDB(eng Engine) (*DB, error) {  
+	db := &DB{eng: eng, state: &StateMachine{}}  
+	tail, err := eng.Tail()   
+	if err != nil {   
+		return nil , err  
+	}  
+	if err := db.state.CatchUp(eng, tail); err != nil { 
+		return nil , err  
+	}    
+	return db , nil   
+}
+
+
+func (note *notebook) save(op int , pos int64 , data []byte) error {
+    if note.file == nil {
+        return nil  
+    }
+    rec := []byte{byte(op)}
+    rec = binary.BigEndian.AppendUint64(rec , uint64(pos))
+    rec = binary.BigEndian.AppendUint32(rec , uint32(len(data)))
+    rec = append(rec , data...)
+    if _ , err := note.file.Write(rec) ; err != nil {
+        return err
+    }
+    return note.file.Sync()
+}
+
+
+
+func openNotebook(path string) (*notebook, error) {
+    os.MkdirAll(filepath.Dir(path) , 0o755)
+    file , err := os.OpenFile(path , os.O_RDWR | os.O_CREATE | os.O_APPEND , 0o644)
+    if err != nil {
+        return nil , err
+    }
+    all , err := io.ReadAll(file)
+    if err != nil {
+        return nil , err
+    }
+
+    note := &notebook{}  
+    off := 0
+    for off + 13 <= len(all) {
+        op := int(all[off])
+        pos := int64(binary.BigEndian.Uint64(all[off+1:]))
+        size := int(binary.BigEndian.Uint32(all[off+9:]))
+        if off + 13 + size > len(all) {
+            break  
+        }
+        note.log_operations(op , pos , all[off + 13 : off + 13 + size])
+        off += 13 + size
+    }
+    file.Truncate(int64(off))  
+    note.file = file
+    return note , nil
 }

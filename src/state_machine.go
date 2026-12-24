@@ -7,7 +7,10 @@ func (state *StateMachine) Update_state(pos int64, blob []byte) error {
 	if pos != state.next {
 		return ErrOutOfOrder
 	}
-
+ 	if len(blob) == 0 { 
+        state.next++
+        return nil
+    }
 	op, table, cols, err := Decode(blob)
 	if err != nil {
 		return err
@@ -98,25 +101,26 @@ func (state *StateMachine) Update_state(pos int64, blob []byte) error {
 }
 
 
-func (state *StateMachine) CatchUp(virt *VirtualLog , upTo int64) error {
-	for {
-		state.mu.Lock()
-		pos := state.next
-		state.mu.Unlock()
+func (state *StateMachine) CatchUp(eng Engine, upTo int64) error {  
+    for {
+        state.mu.Lock()
+        pos := state.next
+        state.mu.Unlock()
 
-		if pos >= upTo {
-			return nil
-		}
-		blob , err := virt.Read(pos)
-		if err != nil {
-			return err 
-		}
-		state.Update_state(pos , blob)
-		if errors.Is(err, ErrBadBlob) || errors.Is(err, ErrOutOfOrder) {
+        if pos >= upTo {
+            return nil
+        }
+        blob, err := eng.Read(pos)  
+        if err != nil {
             return err
-        } 
-	}
+        }
+        err = state.Update_state(pos, blob)
+        if errors.Is(err, ErrBadBlob) || errors.Is(err, ErrOutOfOrder) {
+            return err
+        }
+    }
 }
+
 
 func (state *StateMachine) Lookup(table string, primary_key any) ([]Column, []any, error) {
     state.mu.Lock()

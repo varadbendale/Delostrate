@@ -3,8 +3,11 @@ package delos
 import (
 	"crypto/rand"
 	"encoding/binary"
+	"encoding/json" 
 	"errors"
+	"os"       
 	"strconv"
+	"path/filepath" 
 	"sync"
 	"strings"
 )
@@ -34,9 +37,15 @@ var ErrTimeout = errors.New("loglet did not answer")
 var ErrNoMajority = errors.New("majority not reachable")
 var ErrTooBig = errors.New("data too big")        
 
+var ErrNotHolder = errors.New("another server holds the lease")
+
 const MaxLineSize = 1 << 20 
 const AppendTimeout = 2 * time.Second
-const MaxRetries = 5
+
+const (
+    MaxRetries = 20  
+    RetryWait  = 50 * time.Millisecond 
+)
 
 
 const (
@@ -56,7 +65,7 @@ type notebook struct {
 	data [][]byte
 	sealed bool
 	broken  bool 
-	
+	file *os.File 
 }
 
 
@@ -117,6 +126,7 @@ type Config struct {
 type MetaStore struct {
 	mu sync.Mutex
 	cfg Config
+	path string 
 }
 
 
@@ -124,6 +134,7 @@ type VirtualLog struct {
     mu sync.Mutex
     meta *MetaStore
     loglets map[string]*NativeLoglet
+	dir string 
 }
 
 
@@ -188,3 +199,8 @@ type BackupEngine struct {
     dir string  
     saved int64  
 }
+
+const (
+    LeaseDuration = 10 * time.Second
+    Margin = 2 * time.Second  
+)

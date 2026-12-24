@@ -42,9 +42,14 @@ func (meta *MetaStore) Access(version_read int64, data_to_put []Segment) (Config
             if ok == false {
                 err = ErrBadChain
             } else {
-                meta.cfg = Config{
-                    Version:  version_read + 1,
-                    Segments: append([]Segment{} , data_to_put...),
+                newCfg := Config{
+                    Version:  version_read + 1 ,
+                    Segments: append([]Segment{} , data_to_put...) ,
+                }
+                if saveErr := meta.save(newCfg) ; saveErr != nil {
+                    err = saveErr
+                } else {
+                    meta.cfg = newCfg
                 }
             }
         }
@@ -71,4 +76,61 @@ func (cfg Config) Find(pos int64) (Segment , error) {
 	return Segment{} , ErrNoSegment
 }
 
- 
+func (meta *MetaStore) save(cfg Config) error {
+	if meta.path == "" {
+		return nil
+	}
+	data , err := json.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(meta.path)
+	os.MkdirAll(dir, 0o755)
+	tmp := meta.path + ".tmp"
+	file , err := os.OpenFile(tmp ,  os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	if _ , err := file.Write(data) ; err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Sync() ; err != nil {
+		file.Close()
+		return err
+	}
+	file.Close()
+	if err := os.Rename(tmp , meta.path); err != nil {
+		return err
+	}
+	directory , err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+	return directory.Sync()
+}
+
+func openMetaStore(path string , firstID string) (*MetaStore, error) {
+	meta := &MetaStore{path: path}
+	if path != "" {
+		data, err := os.ReadFile(path)
+		if err == nil {
+			if err := json.Unmarshal(data, &meta.cfg); err != nil {
+				return nil , err
+			}
+			if len(meta.cfg.Segments) == 0 {
+				return nil, ErrBadChain
+			}
+			return meta , nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil , err
+		}
+	}
+	meta.cfg = Config{Version: 1, Segments: []Segment{{LogletID: firstID, Start: 0, End: -1}}}
+	if err := meta.save(meta.cfg); err != nil {
+		return nil, err
+	}
+	return meta , nil
+}

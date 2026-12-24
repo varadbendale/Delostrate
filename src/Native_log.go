@@ -172,3 +172,45 @@ func (nat *NativeLoglet) sealAll() (int64, []byte, error) {
     nat.tail = final
     return final , nil , nil
 }
+
+
+func NewNativeLoglet(count int, prefix string) (*NativeLoglet , error) { 
+    n := &NativeLoglet{done: map[int64]bool{}}
+    for i := 0; i < count; i++ {
+        if prefix == "" {
+            n.servers = append(n.servers, &notebook{} )
+            continue
+        }
+        note, err := openNotebook(fmt.Sprintf("%s-server%d.log" , prefix , i))
+        if err != nil {
+            return nil , err
+        }
+        n.servers = append(n.servers , note)
+    }
+    return n , nil
+}
+
+
+func (nat *NativeLoglet) recoverState() error {
+	var stopped, longest int64
+	for _ , server := range nat.servers {
+		server.mu.Lock()
+		if server.stopped > stopped {
+			stopped = server.stopped
+		}
+		if end := server.pos + int64(len(server.data)); end > longest {
+			longest = end
+		}
+		server.mu.Unlock()
+	}
+	if longest == 0 && stopped == 0 {
+		return nil  
+	}
+	nat.mu.Lock()
+	nat.stopped = stopped
+	nat.tail = stopped
+	nat.next = stopped
+	nat.mu.Unlock()
+	_ , _ , err := nat.sealAll() 
+	return err
+}
