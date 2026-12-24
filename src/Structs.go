@@ -164,21 +164,21 @@ const (
 	BatchWait = 2 * time.Millisecond
 )
 
-type batchReq struct {
-	blob []byte
-	reply chan batchResp
+type batch struct {
+    blobs [][]byte
+    size int
+    done chan struct{}  
+    pos int64  
+    err error
 }
 
-type batchResp struct {
-	pos int64
-	err error
+type BatchEngine struct {
+    mu sync.Mutex
+    next_eng Engine
+    data *batch  
+    next int64  
+    starts []int64  
+    entries [][][]byte  
+    total int64 
 }
 
-type BatchingEngine struct {
-	next_eng Engine
-	reqs chan *batchReq
-	mu sync.Mutex
-	entries [][]byte  
-	starts []int64  
-	lowerNext int64  
-}
