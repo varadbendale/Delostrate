@@ -42,19 +42,19 @@ func (nat *NativeLoglet) log_operations(op int , pos int64 , data []byte) (int64
             return -1 , nil , ErrNotWritten  
 
         case PrefixTrim:
-            nat.mu.Lock()
-            if pos > nat.tail {
-                pos = nat.tail
+            n.mu.Lock()
+            if pos > n.tail {
+                pos = n.tail
             }
-            if pos > nat.stopped {
-                nat.stopped = pos
+            if pos > n.stopped {
+                n.stopped = pos
             }
-            stopped := nat.stopped
-            nat.mu.Unlock()
-            for _ , server := range nat.servers {
-                server.log_operations(PrefixTrim , stopped ,  nil)
+            stopped := n.stopped
+            n.mu.Unlock()
+            for _, s := range n.servers {
+                s.log_operations(PrefixTrim, stopped, nil)
             }
-            return stopped , nil , nil
+            return stopped, nil, nil
 
         case Seal:
             return nat.sealAll()

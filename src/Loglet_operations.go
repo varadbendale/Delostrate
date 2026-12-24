@@ -80,6 +80,18 @@ func (note *notebook) log_operations(op int, pos int64, data []byte) (int64, []b
 			}
 			return pos , nil , nil
 
+		case PrefixTrim:
+			if pos > tail {
+				pos = tail
+			}
+			if pos > note.stopped {
+				note.data = append([][]byte{} , note.data[pos-note.pos:]...) 
+				note.pos = pos
+				note.stopped = pos
+			}
+			return note.stopped, nil, nil
+
+
 	return -1, nil, ErrBadOp
 }
 
@@ -241,16 +253,16 @@ func (db *DB) Write(op byte, table string, data []string) error {
 	if err != nil {
 		return err
 	}
-	pos , err := db.virt.Run(Append , blob)
+	pos , err := db.eng.Tail()
 	if err != nil {
 		return err
 	}
 
-	err = db.state.CatchUp(db.virt , pos)
+	err = db.state.CatchUp(db.eng , pos)
 	if err != nil {
 		return err
 	}
-	return db.state.Update_state(pos , blob)
+	return db.eng.Update_state(pos , blob)
 }
 
 
@@ -260,12 +272,12 @@ func (db *DB) Write(op byte, table string, data []string) error {
 func (db *DB) Read(table string, key string) ([]any, error) {
 	db.mu.Lock()
 	defer db.mu.Unlock()
-    tail, err := db.virt.Run(CheckTail, nil)
+    tail, err := db.eng.Tail()
     if err != nil {
         return nil, err
     }
 
-	err := db.state.CatchUp(db.virt , tail)
+	err := db.state.CatchUp(db.eng , tail)
 	if err != nil {
 		return nil , err
 	}
@@ -294,6 +306,6 @@ func (db *DB) Read(table string, key string) ([]any, error) {
 
 
 
-func NewDB(virt *VirtualLog) *DB {
-    return &DB{virt : virt , state: &StateMachine{}}
+func NewDB(eng Engine) *DB {
+    return &DB{eng : eng , state: &StateMachine{}}
 }
