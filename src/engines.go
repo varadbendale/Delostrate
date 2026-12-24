@@ -51,52 +51,143 @@ func (sess *SessionEngine) Read(pos int64) ([]byte , error) {
 }
 
 
-func NewBatchingEngine(next_eng Engine) *BatchingEngine {
-	batch := &BatchingEngine{next_eng : next_eng, reqs : make(chan *batchReq)}
-	go batch.run()
-	return batch
+
+func NewBatchEngine(next_eng Engine) *BatchEngine { 
+	return &BatchEngine{next_eng : next_eng} 
 }
 
 
 
 func encodeBatch(blobs [][]byte) []byte {
-	out := binary.BigEndian.AppendUint32(nil, uint32(len(blobs)))
+	data := binary.BigEndian.AppendUint64(nil , uint64(time.Now().UnixNano()))
+	data := binary.BigEndian.AppendUint32(nil , uint32(len(blobs)))
 	for _, blob := range blobs {
-		out = binary.BigEndian.AppendUint32(out, uint32(len(blob)))
-		out = append(out, blob...)
+		data = binary.BigEndian.AppendUint32(data , uint32(len(blob)))
+		data = append(data , blob...)
 	}
-	return out
+	return data
 }
 
-func decodeBatch(line []byte) [][]byte {
-	if len(line) < 4 {
-		return nil
-	}
-	count := int(binary.BigEndian.Uint32(line))
-	pos := 4
-	out := make([][]byte , 0 , count)
-	for i := 0 ; i < count ; i++ {
-		if pos + 4 > len(line) {
-			return nil
-		}
-		size := int(binary.BigEndian.Uint32(line[pos:]))
-		pos += 4
-		if pos + size > len(line) {
-			return nil
-		}
-		out = append(out, line[pos:pos + size])
-		pos += size
-	}
-	return out
+func decodeBatch(data []byte) ([][]byte, error) {
+    if len(data) == 0 {
+        return nil , nil  
+    }
+    if len(data) < 12 {
+        return nil , ErrBadBlob
+    }
+    count := int(binary.BigEndian.Uint32(data[8:]))
+    pos := 12
+    var blobs [][]byte
+    for i := 0 ; i < count ; i++ {
+        if pos + 4 > len(data) {
+            return nil , ErrBadBlob
+        }
+        size := int(binary.BigEndian.Uint32(data[pos:]))
+        pos += 4
+        if pos + size > len(data) {
+            return nil , ErrBadBlob
+        }
+        blobs = append(blobs , data[pos:pos+size])
+        pos += size
+    }
+    return blobs, nil
+}
+ 
+func (batch *BatchEngine) Propose(blob []byte) (int64 , error) {
+    if len(blob) + 16 > MaxBatchSize {
+        return -1 , ErrTooBig
+    }
+    batch.mu.Lock()
+	var current *batch
+	if batch.data != nil && batch.data.size + 4 + len(blob) > MaxBatchSize {
+        current = batch.data  
+        batch.data = nil
+    }
+	if batch.data == nil {
+        batch.data = &batch{size: 12 , done: make(chan struct{})}
+        time.AfterFunc(BatchWait , batch.flush)  
+    }
+	batch_data = batch.data 
+	batch_data.blobs = append(batch_data.blobs , blob)
+	batch_data.size += 4 + len(blob) 
+	batch.mu.Unlock()
+    if current != nil {
+        batch.send(full)
+    }
+	<-batch_data.done 
+	if batch_data.err != nil {
+        return -1 , batch_data.err
+    }
+	batch.mu.Lock()
+    defer batch.mu.Unlock()
+    if err := batch.sync(batch_data.pos + 1) ; err != nil {
+        return -1, err
+    }
+    return batch.starts[batch_data.pos] + int64(len(batch.entries[batch_data.pos])) - 1 , nil
 }
 
-func (batch_eng *BatchingEngine) Propose(blob []byte) (int64, error) {
-	if len(blob)+8 > MaxLineSize {
-		return -1, ErrTooBig
-	}
-	batch := &batchReq{blob: blob , reply: make(chan batchResp , 1)}
-	batch_eng.reqs <- batch
-	resp := <-batch.reply
-	return resp.pos , resp.err
+
+func (batch *BatchEngine) flush() {
+    batch.mu.Lock()
+    batch_data := batch.data
+    batch.data = nil
+    batch.mu.Unlock()
+    if batch_data != nil {
+        batch.send(batch_data)
+    }
 }
 
+func (batch *BatchEngine) send(data *batch) {
+    data.pos , data.err = batch.next_eng.Propose(encodeBatch(data.blobs))
+    close(data.done)
+}
+
+func (batch *BatchEngine) sync(upTo int64) error {
+    for batch.next < upTo {
+        line, err := batch.next_eng.Read(batch.next)
+        if err != nil {
+            return err
+        }
+        blobs, err := decodeBatch(line)
+        if err != nil {
+            return err
+        }
+        batch.starts = append(batch.starts, batch.total)
+        batch.entries = append(batch.entries, blobs)
+        batch.total += int64(len(blobs))
+        batch.next++
+    }
+    return nil
+}
+
+func (batch *BatchEngine) Tail() (int64 , error) {
+    tail , err := batch.next_eng.Tail()
+    if err != nil {
+        return -1 , err
+    }
+    batch.mu.Lock()
+    defer batch.mu.Unlock()
+    if err := batch.sync(tail) ; err != nil {
+        return -1 , err
+    }
+    return batch.total , nil
+}
+
+func (batch *BatchEngine) Read(pos int64) ([]byte, error) {
+    batch.mu.Lock()
+    defer batch.mu.Unlock()
+    if pos >= batch.total {  
+        tail, err := batch.next_eng.Tail()
+        if err != nil {
+            return nil , err
+        }
+        if err := batch.sync(tail) ; err != nil {
+            return nil , err
+        }
+        if pos >= batch.total {
+            return nil , ErrNotWritten
+        }
+    }
+    i := sort.Search(len(batch.starts) , func(i int) bool { return batch.starts[i] > pos }) - 1
+    return batch.entries[i][pos-batch.starts[i]] , nil
+}
