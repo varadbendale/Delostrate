@@ -1,3 +1,12 @@
+package main
+
+import (
+    "encoding/json"
+    "errors"
+    "os"
+    "path/filepath"
+)
+
 func (meta *MetaStore) Access(version_read int64, data_to_put []Segment) (Config, error) {
     meta.mu.Lock()
     defer meta.mu.Unlock()

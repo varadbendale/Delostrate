@@ -1,4 +1,13 @@
-package main  
+package main
+
+import (
+    "bufio"
+    "fmt"
+    "os"
+    "strings"
+    "time"
+)
+
  
 func Open(dir string) (*System, error) {
 	virt, err := NewVirtualLog(dir)

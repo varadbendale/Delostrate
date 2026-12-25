@@ -1,11 +1,20 @@
-package delos
+package main
+
+import (
+    "encoding/binary"
+    "errors"
+    "io"
+    "os"
+    "path/filepath"
+    "strconv"
+)
 
 func (note *notebook) log_operations(op int, pos int64, data []byte) (int64, []byte, error) {
 	note.mu.Lock()
 	defer note.mu.Unlock()
 	if note.broken && op != Seal {
-        return -1 , nil , ErrTimeout
-    }
+		return -1, nil, ErrTimeout
+	}
 	tail := note.pos + int64(len(note.data))
 
 	switch op {
@@ -17,7 +26,7 @@ func (note *notebook) log_operations(op int, pos int64, data []byte) (int64, []b
 			if len(data) > MaxLineSize {
 				return -1 , nil , ErrTooBig
 			}
-			if err := note.save(Append , tail , data); err != nil {  
+			if err := note.save(Append , tail , data); err != nil {
 				return -1 , nil , err
 			}
 			note.data = append(note.data, data)
@@ -33,24 +42,13 @@ func (note *notebook) log_operations(op int, pos int64, data []byte) (int64, []b
 			if pos >= tail {
 				return -1, nil, ErrNotWritten
 			}
-			if note.data[pos-note.pos] == nil { 
+			if note.data[pos-note.pos] == nil {
 				return -1, nil, ErrNotWritten
 			}
 			return pos , note.data[pos-note.pos] , nil
 
-		case PrefixTrim:
-			if pos > tail {
-				pos = tail
-			}
-			if pos > note.stopped {
-				note.data = append([][]byte{} , note.data[pos-note.pos:]...) 
-				note.pos = pos
-				note.stopped = pos
-			}
-			return note.stopped ,  nil , nil
-
 		case Seal:
-			if !note.sealed { 
+			if !note.sealed {
 				if err := note.save(Seal, 0, nil) ; err != nil {
 					return -1 , nil , err
 				}
@@ -68,7 +66,13 @@ func (note *notebook) log_operations(op int, pos int64, data []byte) (int64, []b
 			if pos < note.pos {
 				return -1, nil, ErrTrimmed
 			}
-			if err := note.save(Write, pos, data); err != nil {  
+			if pos < tail && note.data[pos-note.pos] != nil {
+				if string(note.data[pos-note.pos]) == string(data) {
+					return pos, nil, nil
+				}
+				return -1, nil, ErrDuplicate
+			}
+			if err := note.save(Write, pos, data); err != nil {
 				return -1, nil, err
 			}
 			for note.pos+int64(len(note.data)) <= pos {
@@ -81,10 +85,10 @@ func (note *notebook) log_operations(op int, pos int64, data []byte) (int64, []b
 			if pos < note.pos {
 				return -1, nil, ErrTrimmed
 			}
-			if pos < tail && note.data[pos-note.pos] != nil { 
-				return pos, nil, nil  
+			if pos < tail && note.data[pos-note.pos] != nil {
+				return pos, nil, nil
 			}
-			if err := note.save(Fill, pos, data); err != nil { 
+			if err := note.save(Fill, pos, data); err != nil {
 				return -1, nil, err
 			}
 			for note.pos+int64(len(note.data)) <= pos {
@@ -98,26 +102,23 @@ func (note *notebook) log_operations(op int, pos int64, data []byte) (int64, []b
 				pos = tail
 			}
 			if pos > note.stopped {
-				if err := note.save(PrefixTrim , pos , nil) ; err != nil {  
+				if err := note.save(PrefixTrim , pos , nil) ; err != nil {
 					return -1, nil, err
 				}
-				note.data = append([][]byte{} , note.data[pos-note.pos:]...) 
+				note.data = append([][]byte{} , note.data[pos-note.pos:]...)
 				note.pos = pos
 				note.stopped = pos
 			}
 			return note.stopped, nil, nil
-
+	}
 
 	return -1, nil, ErrBadOp
 }
 
-
-
-
 func Encode(op byte, table string, cols []any) ([]byte, error) {
 	if len(table) > 65535 || len(cols) > 65535 {
-        return nil, ErrTooBig
-    }
+		return nil, ErrTooBig
+	}
 	data := []byte{op}
 	data = binary.BigEndian.AppendUint16(data, uint16(len(table)))
 	data = append(data, table...)
@@ -140,7 +141,6 @@ func Encode(op byte, table string, cols []any) ([]byte, error) {
 	}
 	return data, nil
 }
-
 
 func Decode(data []byte) (byte, string, []any, error) {
 	if len(data) < 3 {
@@ -203,26 +203,25 @@ func ToCol(colType string , text string) (any , error) {
 	if colType == "INT" || colType == "BIGINT" || colType == "SMALLINT" || colType == "TINYINT" {
 		number, err := strconv.ParseInt(text , 10 , 64)
 		if err != nil {
-			return nil , ErrBadRow  
+			return nil , ErrBadRow
 		}
 		return number , nil
 	}
 	return text , nil
 }
 
-
 func (db *DB) Write(op byte, table string, data []string) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
-	var exists  = false 
+	var exists  = false
 	if op < CmdInsert || op > CmdCreate {
 		return ErrBadCmd
 	}
-	tail, err := db.virt.Run(CheckTail, nil) 
+	tail, err := db.eng.Tail()
 	if err != nil {
 		return err
 	}
-	err := db.state.CatchUp(db.virt , tail)
+	err = db.state.CatchUp(db.eng, tail)
 	if err != nil {
 		return err
 	}
@@ -231,21 +230,21 @@ func (db *DB) Write(op byte, table string, data []string) error {
 
 	if op == CmdCreate {
 		if err == nil {
-			return ErrDuplicate 
+			return ErrDuplicate
 		}
 		for _ , dat := range data {
 			cols = append(cols , dat)
 		}
-	} else { 
+	} else {
 		if err != nil {
-			return err 
+			return err
 		}
 		if len(data) != len(columns) {
 			return ErrBadRow
 		}
-		var primary_key any 
+		var primary_key any
 		for i , dat := range data {
-			column , err := ToCol( columns[i].Type, dat ) 
+			column , err := ToCol( columns[i].Type, dat )
 			if err != nil {
 				return err
 			}
@@ -254,9 +253,12 @@ func (db *DB) Write(op byte, table string, data []string) error {
 				primary_key = column
 			}
 		}
+		if primary_key == nil {
+			return ErrNoPrimary
+		}
 		_ , _ , err = db.state.Lookup(table , primary_key)
 		if err == nil {
-			exists = 1 
+			exists = true
 		}
 		if op == CmdInsert && exists {
 			return ErrDuplicate
@@ -269,38 +271,37 @@ func (db *DB) Write(op byte, table string, data []string) error {
 	if err != nil {
 		return err
 	}
-	pos , err := db.eng.Tail()
+	pos, err := db.eng.Propose(blob)
 	if err != nil {
 		return err
 	}
-
-	err = db.state.CatchUp(db.eng , pos)
+	// apply our own line and report if the state machine rejected it
+	if err = db.state.CatchUp(db.eng, pos); err != nil {
+		return err
+	}
+	line, err := db.eng.Read(pos)
 	if err != nil {
 		return err
 	}
-	return db.eng.Update_state(pos , blob)
+	return db.state.Update_state(pos, line)
 }
-
-
-
-
 
 func (db *DB) Read(table string, key string) ([]any, error) {
 	db.mu.Lock()
 	defer db.mu.Unlock()
-    tail, err := db.eng.Tail()
-    if err != nil {
-        return nil, err
-    }
+	tail, err := db.eng.Tail()
+	if err != nil {
+		return nil, err
+	}
 
-	err := db.state.CatchUp(db.eng , tail)
+	err = db.state.CatchUp(db.eng , tail)
 	if err != nil {
 		return nil , err
 	}
 
 	columns , _ , err := db.state.Lookup(table , nil)
 	if err != nil {
-		return nil , err 
+		return nil , err
 	}
 
 	var priamry_key any
@@ -308,45 +309,30 @@ func (db *DB) Read(table string, key string) ([]any, error) {
 		if column.IsPrimary {
 			priamry_key , err = ToCol(columns[i].Type, key)
 			if err != nil {
-				return nil , err 
+				return nil , err
 			}
 		}
 	}
 
 	_ , row , err := db.state.Lookup(table , priamry_key)
 	if err != nil {
-		return nil , err 
+		return nil , err
 	}
 	return row, nil
 }
 
-
-
-func NewDB(eng Engine) (*DB, error) {  
-	db := &DB{eng: eng, state: &StateMachine{}}  
-	tail, err := eng.Tail()   
-	if err != nil {   
-		return nil , err  
-	}  
-	if err := db.state.CatchUp(eng, tail); err != nil { 
-		return nil , err  
-	}    
-	return db , nil   
-}
-
-func NewDB(eng Engine , snapPath string) (*DB, error) { 
-	db := &DB{eng : eng , state : &StateMachine{} , snapPath : snapPath}  
-	if snapPath != "" { 
-		data , err := os.ReadFile(snapPath) 
+func NewDB(eng Engine , snapPath string) (*DB, error) {
+	db := &DB{eng : eng , state : &StateMachine{} , snapPath : snapPath}
+	if snapPath != "" {
+		data , err := os.ReadFile(snapPath)
 		if err == nil {
 			err := db.state.Restore(data)
 			if err != nil {
-				return nil , err 
+				return nil , err
 			}
+		} else if !errors.Is(err , os.ErrNotExist) {
+			return nil , err
 		}
-		else if !errors.Is(err , os.ErrNotExist) { 
-			return nil , err 
-		} 
 	}
 	tail, err := eng.Tail()
 	if err != nil {
@@ -358,22 +344,24 @@ func NewDB(eng Engine , snapPath string) (*DB, error) {
 	return db , nil
 }
 
-
 func (note *notebook) save(op int , pos int64 , data []byte) error {
     if note.file == nil {
-        return nil  
+        return nil
     }
     rec := []byte{byte(op)}
     rec = binary.BigEndian.AppendUint64(rec , uint64(pos))
     rec = binary.BigEndian.AppendUint32(rec , uint32(len(data)))
     rec = append(rec , data...)
-    if _ , err := note.file.Write(rec) ; err != nil {
+    if _, err := note.file.Write(rec); err != nil {
+        note.broken = true
         return err
     }
-    return note.file.Sync()
+    if err := note.file.Sync(); err != nil {
+        note.broken = true
+        return err
+    }
+    return nil
 }
-
-
 
 func openNotebook(path string) (*notebook, error) {
     os.MkdirAll(filepath.Dir(path) , 0o755)
@@ -386,19 +374,23 @@ func openNotebook(path string) (*notebook, error) {
         return nil , err
     }
 
-    note := &notebook{}  
+    note := &notebook{}
     off := 0
     for off + 13 <= len(all) {
         op := int(all[off])
         pos := int64(binary.BigEndian.Uint64(all[off+1:]))
         size := int(binary.BigEndian.Uint32(all[off+9:]))
         if off + 13 + size > len(all) {
-            break  
+            break
         }
-        note.log_operations(op , pos , all[off + 13 : off + 13 + size])
+        if _, _, err := note.log_operations(op, pos, all[off+13:off+13+size]); err != nil {
+            return nil, err
+        }
         off += 13 + size
     }
-    file.Truncate(int64(off))  
+    if err := file.Truncate(int64(off)); err != nil {
+        return nil, err
+    }
     note.file = file
     return note , nil
 }

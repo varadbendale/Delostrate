@@ -1,15 +1,10 @@
-package delos
+package main
 
 import (
-	"crypto/rand"
-	"encoding/binary"
-	"encoding/json" 
-	"errors"
-	"os"       
-	"strconv"
-	"path/filepath" 
-	"sync"
-	"strings"
+    "errors"
+    "os"
+    "sync"
+    "time"
 )
 
 var ErrSealed = errors.New("sealed")
@@ -173,10 +168,11 @@ type SessionEngine struct {
 
 const (
 	MaxBatchEntries = 100
+	MaxBatchSize = MaxLineSize
 	BatchWait = 2 * time.Millisecond
 )
 
-type batch struct {
+type batchData struct {
     blobs [][]byte
     size int
     done chan struct{}  
@@ -187,7 +183,7 @@ type batch struct {
 type BatchEngine struct {
     mu sync.Mutex
     next_eng Engine
-    data *batch  
+    data *batchData  
     next int64  
     starts []int64  
     entries [][][]byte  
@@ -210,11 +206,20 @@ const (
 
 type LeaseEngine struct {
     mu sync.Mutex
-    below Engine
+    next_eng Engine
     id uint64
     next int64   
     holder uint64  
     until int64  
     deadline int64  
     rejected map[int64]bool  
+}
+
+
+
+type System struct {
+	DB *DB
+	virt *VirtualLog
+	lease *LeaseEngine
+	stop chan struct{}
 }

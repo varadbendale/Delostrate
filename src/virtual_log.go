@@ -1,3 +1,10 @@
+package main
+
+import (
+    "strconv"
+    "time"
+)
+
 func NewVirtualLog(dir string) (*VirtualLog , error) {
     metaPath := ""   
     if dir != "" {  
@@ -35,11 +42,10 @@ func (virt *VirtualLog) getLoglet(id string, create bool) (*NativeLoglet, error)
             return nil, ErrNoLoglet
         }
         var err error
-        loglet , err = NewNativeLoglet(3 , prefixFor(virt.dir , id))  
+        log , err = NewNativeLoglet(3 , prefixFor(virt.dir , id))  
         if err != nil {
             return nil, err
         }
-        virt.loglets[id] = loglet
         virt.loglets[id] = log
     }
     return log , nil
@@ -64,6 +70,7 @@ func (virt *VirtualLog) operate(op int, data []byte) (int64, error) {
 		if err != ErrSealed && err != ErrTimeout && err != ErrNoMajority {
             return -1 , err
         }
+        lastErr = err
 		tail , _ , err := loglet.log_operations(Seal , 0 , nil)  
         if err != nil {
             lastErr = err    
@@ -73,7 +80,9 @@ func (virt *VirtualLog) operate(op int, data []byte) (int64, error) {
 
 		end_of_last_seg := last_seg.Start + tail
 		newID := "loglet-" + strconv.Itoa(len(cfg.Segments)+1)
-        virt.getLoglet(newID , true)
+        if _ , err := virt.getLoglet(newID , true); err != nil {
+            return -1 , err
+        }
 
         newSegs := append([]Segment{}, cfg.Segments...)
         newSegs[last_variable].End = end_of_last_seg

@@ -1,3 +1,10 @@
+package main
+
+import (
+    "fmt"
+    "time"
+)
+
 func (nat *NativeLoglet) log_operations(op int , pos int64 , data []byte) (int64 , []byte , error) {
     nat.mu.Lock()
     dead := nat.dead
@@ -42,16 +49,16 @@ func (nat *NativeLoglet) log_operations(op int , pos int64 , data []byte) (int64
             return -1 , nil , ErrNotWritten  
 
         case PrefixTrim:
-            n.mu.Lock()
-            if pos > n.tail {
-                pos = n.tail
+            nat.mu.Lock()
+            if pos > nat.tail {
+                pos = nat.tail
             }
-            if pos > n.stopped {
-                n.stopped = pos
+            if pos > nat.stopped {
+                nat.stopped = pos
             }
-            stopped := n.stopped
-            n.mu.Unlock()
-            for _, s := range n.servers {
+            stopped := nat.stopped
+            nat.mu.Unlock()
+            for _, s := range nat.servers {
                 s.log_operations(PrefixTrim, stopped, nil)
             }
             return stopped, nil, nil
@@ -66,6 +73,9 @@ func (nat *NativeLoglet) log_operations(op int , pos int64 , data []byte) (int64
 
 
 func (nat *NativeLoglet) appendLine(data []byte) (int64 , error) {
+    if len(data) > MaxLineSize {  
+        return -1 , ErrTooBig
+    }
     nat.mu.Lock()
     if nat.sealed {
         nat.mu.Unlock()
@@ -78,12 +88,12 @@ func (nat *NativeLoglet) appendLine(data []byte) (int64 , error) {
     results := make(chan error, len(nat.servers))
     for _ , note := range nat.servers {
         go func(note *notebook) {
-            _ , _ , err := note.log_operations(Append , pos , data)
+            _ , _ , err := note.log_operations(Write , pos , data)
             results <- err
         }(note)
     }
 
-    need := len(n.servers)/2 + 1
+    need := len(nat.servers)/2 + 1
     acks , fails := 0 , 0
     sawSealed := false
     timeout := time.After(AppendTimeout)
@@ -117,6 +127,19 @@ func (nat *NativeLoglet) appendLine(data []byte) (int64 , error) {
             delete(nat.done , nat.tail)
             nat.tail++
         }
+    }
+ 
+    deadline := time.Now().Add(AppendTimeout)
+    for !nat.sealed && nat.tail <= pos {
+        if time.Now().After(deadline) {
+            return -1 , ErrTimeout
+        }
+        nat.mu.Unlock()
+        time.Sleep(time.Millisecond)
+        nat.mu.Lock()
+    }
+    if pos >= nat.tail {  
+        return -1 , ErrSealed
     }
     return pos, nil
 }
@@ -173,6 +196,12 @@ func (nat *NativeLoglet) sealAll() (int64, []byte, error) {
     return final , nil , nil
 }
 
+
+func (nat *NativeLoglet) Crash() {
+    nat.mu.Lock()
+    defer nat.mu.Unlock()
+    nat.dead = true
+}
 
 func NewNativeLoglet(count int, prefix string) (*NativeLoglet , error) { 
     n := &NativeLoglet{done: map[int64]bool{}}

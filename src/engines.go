@@ -1,5 +1,20 @@
+package main
+
+import (
+    "encoding/binary"
+    "fmt"
+    "math/rand"
+    "os"
+    "sort"
+    "time"
+)
+
 func (base *BaseEngine) Propose(blob []byte) (int64 , error) {
     return base.virt.operate(Append , blob)
+}
+
+func NewBaseEngine(virt *VirtualLog) *BaseEngine {
+	return &BaseEngine{virt: virt}
 }
 
 func (base *BaseEngine) Tail() (int64 , error) {
@@ -60,7 +75,7 @@ func NewBatchEngine(next_eng Engine) *BatchEngine {
 
 func encodeBatch(blobs [][]byte) []byte {
 	data := binary.BigEndian.AppendUint64(nil , uint64(time.Now().UnixNano()))
-	data := binary.BigEndian.AppendUint32(nil , uint32(len(blobs)))
+	data = binary.BigEndian.AppendUint32(data , uint32(len(blobs)))
 	for _, blob := range blobs {
 		data = binary.BigEndian.AppendUint32(data , uint32(len(blob)))
 		data = append(data , blob...)
@@ -98,21 +113,22 @@ func (batch *BatchEngine) Propose(blob []byte) (int64 , error) {
         return -1 , ErrTooBig
     }
     batch.mu.Lock()
-	var current *batch
+	var current *batchData
 	if batch.data != nil && batch.data.size + 4 + len(blob) > MaxBatchSize {
         current = batch.data  
         batch.data = nil
     }
 	if batch.data == nil {
-        batch.data = &batch{size: 12 , done: make(chan struct{})}
+        batch.data = &batchData{size: 12 , done: make(chan struct{})}
         time.AfterFunc(BatchWait , batch.flush)  
     }
-	batch_data = batch.data 
+	batch_data := batch.data 
+	index := len(batch_data.blobs) // my place inside the batch
 	batch_data.blobs = append(batch_data.blobs , blob)
 	batch_data.size += 4 + len(blob) 
 	batch.mu.Unlock()
     if current != nil {
-        batch.send(full)
+        batch.send(current)
     }
 	<-batch_data.done 
 	if batch_data.err != nil {
@@ -123,7 +139,7 @@ func (batch *BatchEngine) Propose(blob []byte) (int64 , error) {
     if err := batch.sync(batch_data.pos + 1) ; err != nil {
         return -1, err
     }
-    return batch.starts[batch_data.pos] + int64(len(batch.entries[batch_data.pos])) - 1 , nil
+    return batch.starts[batch_data.pos] + int64(index) , nil
 }
 
 
@@ -137,7 +153,7 @@ func (batch *BatchEngine) flush() {
     }
 }
 
-func (batch *BatchEngine) send(data *batch) {
+func (batch *BatchEngine) send(data *batchData) {
     data.pos , data.err = batch.next_eng.Propose(encodeBatch(data.blobs))
     close(data.done)
 }
@@ -197,7 +213,7 @@ func (backup *BackupEngine) trim_the_old_ones(keep int64) error {
     backup.mu.Lock()
     defer backup.mu.Unlock()
 
-    tail , err := backup.Tail()
+    tail , err := backup.virt.Tail()
     if err != nil {
         return err
     }
@@ -205,8 +221,9 @@ func (backup *BackupEngine) trim_the_old_ones(keep int64) error {
     os.MkdirAll(backup.dir , 0o755)
 
 	for backup.saved < upTo {
-		line, err := backup.VirtualLog.Read(backup.saved)
+		line, err := backup.virt.Read(backup.saved)
         if err == ErrTrimmed {
+            backup.saved++
             continue 
         }
         if err != nil {
@@ -220,7 +237,7 @@ func (backup *BackupEngine) trim_the_old_ones(keep int64) error {
 		backup.saved++
 	}
 	
-	cfg , _ := backup.meta.Access(0 , nil)
+	cfg , _ := backup.virt.meta.Access(0 , nil)
     for _ , seg := range cfg.Segments {
         if seg.Start >= upTo {
             break
@@ -229,7 +246,7 @@ func (backup *BackupEngine) trim_the_old_ones(keep int64) error {
 		if seg.End != -1 && seg.End < upTo {
             end = seg.End  
         }
-		loglet , err := backup.getLoglet(seg.LogletID , false)
+		loglet , err := backup.virt.getLoglet(seg.LogletID , false)
 		if err != nil {
             return err
         }
@@ -293,7 +310,9 @@ func (lease *LeaseEngine) Acquire() error {
     }
     lease.mu.Lock()
     defer lease.mu.Unlock()
-    err := lease.sync(pos + 1)
+    if err := lease.sync(pos + 1); err != nil {
+        return err
+    }
     if lease.holder != lease.id {
         return ErrNotHolder  
     }
@@ -304,13 +323,13 @@ func (lease *LeaseEngine) Acquire() error {
 
 
 func (lease *LeaseEngine) Propose(blob []byte) (int64, error) {
-    pos , err := lease.below.Propose(lease.stamp('W' , time.Now().UnixNano() , blob))
+    pos , err := lease.next_eng.Propose(lease.stamp('W' , time.Now().UnixNano() , blob))
     if err != nil {
         return -1 , err
     }
     lease.mu.Lock()
     defer lease.mu.Unlock()
-    err := lease.sync(pos + 1)
+    err = lease.sync(pos + 1)
     if  err != nil {
         return -1 , err
     }
@@ -349,7 +368,7 @@ func (lease *LeaseEngine) Tail() (int64, error) {
         return lease.next, nil 
     }
     lease.mu.Unlock()
-    return lease.below.Tail()
+    return lease.next_eng.Tail()
 }
 
  

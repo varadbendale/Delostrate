@@ -1,3 +1,11 @@
+package main
+
+import (
+    "encoding/binary"
+    "os"
+    "path/filepath"
+)
+
 func (state *StateMachine) Snapshot() ([]byte, error) {
 	state.mu.Lock()
 	defer state.mu.Unlock()

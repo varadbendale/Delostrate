@@ -1,3 +1,10 @@
+package main
+
+import (
+    "errors"
+    "strings"
+)
+
 func (state *StateMachine) Update_state(pos int64, blob []byte) error {
 	state.mu.Lock()
 	defer state.mu.Unlock()
