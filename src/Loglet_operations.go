@@ -334,6 +334,30 @@ func NewDB(eng Engine) (*DB, error) {
 	return db , nil   
 }
 
+func NewDB(eng Engine , snapPath string) (*DB, error) { 
+	db := &DB{eng : eng , state : &StateMachine{} , snapPath : snapPath}  
+	if snapPath != "" { 
+		data , err := os.ReadFile(snapPath) 
+		if err == nil {
+			err := db.state.Restore(data)
+			if err != nil {
+				return nil , err 
+			}
+		}
+		else if !errors.Is(err , os.ErrNotExist) { 
+			return nil , err 
+		} 
+	}
+	tail, err := eng.Tail()
+	if err != nil {
+		return nil, err
+	}
+	if err := db.state.CatchUp(eng, tail); err != nil {
+		return nil , err
+	}
+	return db , nil
+}
+
 
 func (note *notebook) save(op int , pos int64 , data []byte) error {
     if note.file == nil {
