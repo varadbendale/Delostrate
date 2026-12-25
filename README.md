@@ -8,6 +8,29 @@ This is where the idea of Delos comes in. Instead of having every distributed sy
 
 Meta published a research paper on this system called **Delos**, and this project is an attempt to implement the ideas presented in that research paper using Go, with [NitrogenDB](https://github.com/varadbendale/NitrogenDB) as the underlying OLTP database.
 
+## How to Run
+
+Requires Go 1.27.5+.
+
+```bash
+cd src
+go run .
+```
+
+Example commands:
+```
+create users id INT PRIMARY KEY; name VARCHAR(20)
+insert users 1 alice
+update users 1 bob
+read users 1
+delete users 1 bob
+snapshot
+crash
+quit
+```
+
+Data is stored in `src/data/`. Delete it to start fresh.
+
 ## References
 
 Balakrishnan, M., et al. *Virtual Consensus in Delos.* OSDI 2020.
