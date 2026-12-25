@@ -107,6 +107,7 @@ type DB struct {
 	note *notebook
 	eng  Engine
 	state *StateMachine
+	snapPath string 
 }
 
 
@@ -204,3 +205,16 @@ const (
     LeaseDuration = 10 * time.Second
     Margin = 2 * time.Second  
 )
+
+
+
+type LeaseEngine struct {
+    mu sync.Mutex
+    below Engine
+    id uint64
+    next int64   
+    holder uint64  
+    until int64  
+    deadline int64  
+    rejected map[int64]bool  
+}

@@ -152,8 +152,8 @@ func (batch *BatchEngine) sync(upTo int64) error {
         if err != nil {
             return err
         }
-        batch.starts = append(batch.starts, batch.total)
-        batch.entries = append(batch.entries, blobs)
+        batch.starts = append(batch.starts , batch.total)
+        batch.entries = append(batch.entries , blobs)
         batch.total += int64(len(blobs))
         batch.next++
     }
@@ -250,3 +250,106 @@ func (virt *VirtualLog) Tail() (int64, error) {
      return virt.operate(CheckTail, nil) 
 }
 
+func NewLeaseEngine(next_eng Engine) *LeaseEngine {
+    return &LeaseEngine{next_eng: next_eng , id: rand.Uint64() | 1 , rejected: map[int64]bool{}}  
+}
+
+func (lease *LeaseEngine) stamp(kind byte, time_stamp int64, blob []byte) []byte {
+    line := binary.BigEndian.AppendUint64([]byte{kind}, lease.id)
+    line = binary.BigEndian.AppendUint64(line, uint64(time_stamp))
+    return append(line , blob...)
+}
+
+func (lease *LeaseEngine) sync(upTo int64) error {
+    for lease.next < upTo {
+        line , err := lease.next_eng.Read(lease.next)
+        if err != nil {
+            return err
+        }
+        if len(line) >= 17 {
+            id := binary.BigEndian.Uint64(line[1:9])
+            timestamp := int64(binary.BigEndian.Uint64(line[9:17]))
+            switch line[0] {
+                case 'A':  
+                    if lease.holder == 0 || timestamp >= lease.until || id == lease.holder {
+                        lease.holder , lease.until = id , timestamp + int64(LeaseDuration)
+                    }
+                case 'W':  
+                    if lease.holder != 0 && id != lease.holder && timestamp < lease.until {
+                        lease.rejected[lease.next] = true
+                    }
+            }
+        }
+        lease.next++
+    }
+    return nil
+}
+
+func (lease *LeaseEngine) Acquire() error {
+    time_stamp := time.Now().UnixNano()  
+    pos , err := lease.next_eng.Propose(lease.stamp('A' , time_stamp , nil))
+    if err != nil {
+        return err
+    }
+    lease.mu.Lock()
+    defer lease.mu.Unlock()
+    err := lease.sync(pos + 1)
+    if lease.holder != lease.id {
+        return ErrNotHolder  
+    }
+    lease.deadline = time_stamp + int64(LeaseDuration-Margin)
+    return nil
+}
+
+
+
+func (lease *LeaseEngine) Propose(blob []byte) (int64, error) {
+    pos , err := lease.below.Propose(lease.stamp('W' , time.Now().UnixNano() , blob))
+    if err != nil {
+        return -1 , err
+    }
+    lease.mu.Lock()
+    defer lease.mu.Unlock()
+    err := lease.sync(pos + 1)
+    if  err != nil {
+        return -1 , err
+    }
+    if lease.rejected[pos] {
+        return -1 , ErrNotHolder  
+    }
+    return pos , nil
+}
+
+
+func (lease *LeaseEngine) Read(pos int64) ([]byte, error) {
+    lease.mu.Lock()
+    defer lease.mu.Unlock()
+    err := lease.sync(pos + 1)
+    if err != nil {
+        return nil, err
+    }
+    line , err := lease.next_eng.Read(pos)
+    if err != nil || len(line) == 0 {
+        return line , err 
+    }
+    if len(line) < 17 {
+        return nil , ErrBadBlob
+    }
+    if line[0] != 'W' || lease.rejected[pos] {
+        return nil , nil  
+    }
+    return line[17:] , nil
+}
+
+
+func (lease *LeaseEngine) Tail() (int64, error) {
+    lease.mu.Lock()
+    if lease.holder == lease.id && time.Now().UnixNano() < lease.deadline {
+        defer lease.mu.Unlock()
+        return lease.next, nil 
+    }
+    lease.mu.Unlock()
+    return lease.below.Tail()
+}
+
+ 
